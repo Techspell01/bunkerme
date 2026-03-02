@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>me</title>
+    
+    <link rel="manifest" href="manifest.json">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="theme-color" content="#000000">
+
+    <style>
+        body, html { background: #000; margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; font-family: -apple-system, sans-serif; }
+        canvas { display: block; position: absolute; top: 0; left: 0; z-index: 1; }
+        #ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 100; display: flex; flex-direction: column; color: white; }
+        .top-bar { width: 100%; padding: 15px 20px; box-sizing: border-box; display: flex; justify-content: space-between; font-size: 10px; opacity: 0.5; letter-spacing: 2px; text-transform: uppercase; }
+        .lvl-header { width: 100%; text-align: center; margin-top: 10px; }
+        .lvl { font-size: 80px; font-weight: 100; letter-spacing: -5px; margin: 0; line-height: 1; transition: 0.3s; }
+        .lvl.milestone-pulse { text-shadow: 0 0 20px white; transform: scale(1.15); font-weight: 400; }
+        #pinCountBubble { margin: 15px auto 0; width: 35px; height: 35px; background: white; color: black; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 16px; box-shadow: 0 0 15px rgba(255,255,255,0.4); opacity: 0.9; }
+        
+        #watermark { position: absolute; bottom: 15px; right: 20px; color: rgba(255, 255, 255, 0.3); font-size: 10px; font-weight: bold; letter-spacing: 1px; transition: 0.3s; }
+        #watermark.pulse { color: white; text-shadow: 0 0 10px white; transform: scale(1.1); }
+
+        #radialMenuContainer { position: absolute; bottom: 40px; left: 50%; transform: translateX(-50%); width: 70px; height: 70px; pointer-events: auto; z-index: 200; }
+        .hub-btn { width: 70px; height: 70px; background: white; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer; z-index: 10; position: absolute; top: 0; left: 0; box-shadow: 0 0 25px rgba(255,255,255,0.4); }
+        .pause-icon { width: 16px; height: 16px; border-left: 5px solid black; border-right: 5px solid black; display: block; box-sizing: border-box; }
+        .play-icon { width: 0; height: 0; border-top: 10px solid transparent; border-bottom: 10px solid transparent; border-left: 16px solid black; margin-left: 4px; display: block; }
+        .pop-btn { position: absolute; width: 50px; height: 50px; background: rgba(255,255,255,0.15); border: 1px solid rgba(255,255,255,0.3); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: white; font-size: 8px; font-weight: bold; text-transform: uppercase; opacity: 0; transform: translate(10px, 10px) scale(0); transition: 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275); pointer-events: none; backdrop-filter: blur(10px); text-align: center; }
+        .pop-btn.show { opacity: 1; pointer-events: auto; }
+        #appreciation { position: absolute; top: 50%; transform: translateY(-50%) scale(0); font-size: 35px; font-weight: 900; opacity: 0; text-align: center; width: 100%; z-index: 50; transition: 0.4s; }
+        #appreciation.show { transform: translateY(-50%) scale(1); opacity: 1; }
+        #countdownOverlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.7); display: none; align-items: center; justify-content: center; font-size: 100px; font-weight: 900; z-index: 300; pointer-events: none; color: white; }
+    </style>
+</head>
+<body>
+
+    <div id="countdownOverlay">3</div>
+    <div id="ui-layer">
+        <div class="top-bar"><div>BEST: <span id="bestLvl">1</span></div><div>PLAYER: <span id="playerNameDisp">---</span></div></div>
+        <div class="lvl-header"><div class="lvl" id="lvlDisp">1</div><div id="pinCountBubble">0</div></div>
+        <div id="appreciation">GENIUS</div>
+        <div id="watermark">created by harinand.as</div>
+        <div id="radialMenuContainer">
+            <div id="hubBtn" class="hub-btn" onclick="toggleRadialMenu()"><span id="hubIcon" class="pause-icon"></span></div>
+            <div id="btnZen" class="pop-btn" onclick="toggleZen()">Zen</div>
+            <div id="btnSnd" class="pop-btn" onclick="toggleSound()">Snd</div>
+            <div id="btnVib" class="pop-btn" onclick="toggleVibrate()">Vib</div>
+            <div id="btnRes" class="pop-btn" onclick="resetGame()" style="color:#ff4444">Reset</div>
+        </div>
+    </div>
+    <canvas id="gameCanvas" onclick="handleInput(event)"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        let audioCtx;
+        function resize() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+        window.addEventListener('resize', resize);
+        resize();
+
+        let level = parseInt(localStorage.getItem('me_level')) || 1;
+        let highScore = parseInt(localStorage.getItem('me_high_score')) || 1;
+        let playerName = localStorage.getItem('me_player_name') || "";
+        let isZen = false, isPaused = false, inCountdown = false;
+        let soundEnabled = JSON.parse(localStorage.getItem('me_sound') ?? 'true');
+        let vibrateEnabled = JSON.parse(localStorage.getItem('me_vibrate') ?? 'true');
+        
+        let pinsToShoot = 0, attachedPins = [], rotation = 0, rotationSpeed = 0.02;
+        let flyingPin = null, explosionParticles = [], isExploding = false;
+        let corePos = { x: canvas.width/2, y: canvas.height * 0.35 }; 
+        let shooterSway = 0, directionClockwise = true, nextFlip = 0;
+        let shakeIntensity = 0, coreScale = 1, milestoneBlast = false, isRecombining = false;
+        
+        // Sticky/Ghost Collision State
+        let isCollided = false;
+        let ghostAlpha = 1.0;
+
+        const praises = ["PRO!", "UNREAL!", "SHARP!", "CLEAN!", "ELITE!", "GODLIKE!"];
+
+        function playSound(freq, type, duration, vol = 0.1) {
+            if (!soundEnabled || isPaused) return;
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = type; osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+            gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration);
+            osc.connect(gain); gain.connect(audioCtx.destination);
+            osc.start(); osc.stop(audioCtx.currentTime + duration);
+        }
+
+        function playMelody() {
+            playSound(523.25, 'triangle', 0.2, 0.2); 
+            setTimeout(() => playSound(659.25, 'triangle', 0.2, 0.2), 150);
+            setTimeout(() => playSound(783.99, 'triangle', 0.4, 0.2), 300);
+            const wm = document.getElementById('watermark');
+            wm.classList.add('pulse');
+            setTimeout(() => wm.classList.remove('pulse'), 600);
+        }
+
+        function initLevel() {
+            isExploding = false; isRecombining = false; milestoneBlast = false; 
+            isCollided = false; ghostAlpha = 1.0;
+            coreScale = 1; shakeIntensity = 0;
+            flyingPin = null; attachedPins = []; explosionParticles = []; directionClockwise = true;
+            const lvlText = document.getElementById('lvlDisp');
+            lvlText.classList.remove('milestone-pulse');
+            if (!isZen) {
+                pinsToShoot = 5 + Math.floor(level * 0.7);
+                rotationSpeed = level <= 20 ? 0.022 + (level * 0.001) : 0.045 + (level * 0.002);
+                lvlText.innerText = level;
+                if (level % 5 === 0) lvlText.classList.add('milestone-pulse');
+            } else { pinsToShoot = 999; rotationSpeed = 0.04; lvlText.innerText = "ZEN"; }
+            updateUI();
+            nextFlip = Date.now() + (Math.random() * 3000 + 4000); 
+            localStorage.setItem('me_level', level);
+        }
+
+        function toggleRadialMenu() {
+            if (inCountdown) return;
+            isPaused = !isPaused;
+            const hubIcon = document.getElementById('hubIcon');
+            const overlay = document.getElementById('countdownOverlay');
+            if (isPaused) { hubIcon.className = 'play-icon'; arrangeButtons(true); } 
+            else {
+                arrangeButtons(false); inCountdown = true; overlay.style.display = 'flex';
+                let count = 3; overlay.innerText = count;
+                let timer = setInterval(() => {
+                    count--;
+                    if (count > 0) overlay.innerText = count;
+                    else if (count === 0) overlay.innerText = "GO!";
+                    else { clearInterval(timer); overlay.style.display = 'none'; inCountdown = false; hubIcon.className = 'pause-icon'; }
+                }, 700);
+            }
+        }
+
+        function arrangeButtons(show) {
+            const btns = [{ id: 'btnZen', angle: -150 }, { id: 'btnSnd', angle: -110 }, { id: 'btnVib', angle: -70 }, { id: 'btnRes', angle: -30 }];
+            btns.forEach(b => {
+                const el = document.getElementById(b.id);
+                if (show) {
+                    const x = Math.cos(b.angle * Math.PI / 180) * 100, y = Math.sin(b.angle * Math.PI / 180) * 100;
+                    el.style.transform = `translate(${x}px, ${y}px) scale(1)`; el.classList.add('show');
+                } else { el.style.transform = `translate(0,0) scale(0)`; el.classList.remove('show'); }
+            });
+        }
+
+        function toggleSound() { soundEnabled = !soundEnabled; localStorage.setItem('me_sound', soundEnabled); updateUI(); }
+        function toggleVibrate() { vibrateEnabled = !vibrateEnabled; localStorage.setItem('me_vibrate', vibrateEnabled); updateUI(); }
+        function resetGame() { if(confirm('Reset?')) { localStorage.clear(); location.reload(); } }
+        function toggleZen() { isZen = !isZen; initLevel(); }
+
+        function updateUI() {
+            document.getElementById('pinCountBubble').innerText = isZen ? "∞" : Math.max(0, pinsToShoot);
+            document.getElementById('bestLvl').innerText = highScore;
+            document.getElementById('playerNameDisp').innerText = playerName || "---";
+            document.getElementById('btnSnd').innerText = soundEnabled ? "Snd On" : "Snd Off";
+            document.getElementById('btnVib').innerText = vibrateEnabled ? "Vib On" : "Vib Off";
+            document.getElementById('btnZen').style.background = isZen ? "rgba(0, 255, 65, 0.4)" : "rgba(255,255,255,0.15)";
+        }
+
+        function handleCollision(hitAngle) {
+            let margin = level <= 15 ? 0.25 : 0.23;
+            let collision = attachedPins.some(angle => {
+                let diff = Math.abs(angle - hitAngle) % (Math.PI * 2);
+                if(diff > Math.PI) diff = Math.PI * 2 - diff;
+                return diff < margin;
+            });
+            if (collision) {
+                isCollided = true; ghostAlpha = 1.0;
+                playSound(150, 'sawtooth', 0.5);
+                if (vibrateEnabled && navigator.vibrate) navigator.vibrate(100);
+                document.body.style.background = "#440000";
+                shakeIntensity = 12;
+                setTimeout(() => { document.body.style.background = "#000"; initLevel(); }, 600);
+            } else {
+                playSound(800, 'sine', 0.1);
+                if (vibrateEnabled && navigator.vibrate) navigator.vibrate(20);
+                attachedPins.push(hitAngle); flyingPin = null;
+                if (!isZen && pinsToShoot === 0) triggerWin();
+            }
+        }
+
+        function triggerWin() {
+            isExploding = true; 
+            if (level % 5 === 0) { milestoneBlast = true; playMelody(); shakeIntensity = 20; } 
+            else { playSound(1200, 'sine', 0.8); }
+            for(let i=0; i<60; i++) explosionParticles.push({ x: corePos.x, y: corePos.y, vx: (Math.random()-0.5) * 35, vy: (Math.random()-0.5) * 35, size: 2 + Math.random() * 6, alpha: 1 });
+            setTimeout(() => { if (milestoneBlast) isRecombining = true; else finalizeLevel(); }, milestoneBlast ? 1200 : 850);
+        }
+
+        function finalizeLevel() {
+            if(!isZen) {
+                if (!playerName && level === 1) {
+                    playerName = (prompt("Welcome! Enter your name:") || "PLAYER").toUpperCase();
+                    localStorage.setItem('me_player_name', playerName);
+                    const msg = document.getElementById('appreciation');
+                    msg.innerText = "WELCOME " + playerName; msg.classList.add('show');
+                    setTimeout(() => msg.classList.remove('show'), 2000);
+                } else if (!isExploding) {
+                    const msg = document.getElementById('appreciation');
+                    msg.innerText = praises[Math.floor(Math.random() * praises.length)]; msg.classList.add('show');
+                    setTimeout(() => msg.classList.remove('show'), 800);
+                }
+                level++; if(level > highScore) { highScore = level; localStorage.setItem('me_high_score', highScore); }
+            }
+            initLevel();
+        }
+
+        function draw() {
+            ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = "black"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+            if (isPaused || inCountdown) { ctx.fillStyle = "rgba(0,0,0,0.6)"; ctx.fillRect(0,0,canvas.width,canvas.height); requestAnimationFrame(draw); return; }
+            if (shakeIntensity > 0) { ctx.translate((Math.random()-0.5)*shakeIntensity, (Math.random()-0.5)*shakeIntensity); shakeIntensity *= 0.9; }
+            
+            if (level > 20 && Date.now() > nextFlip && !isExploding && !isCollided) { directionClockwise = !directionClockwise; nextFlip = Date.now() + (Math.random() * 3000 + 2000); }
+            
+            let swayRange = Math.min(canvas.width * 0.35, 15 + level * 2.5);
+            shooterSway = Math.sin(Date.now() * 0.0025) * swayRange;
+            let shooterX = (canvas.width / 2) + shooterSway;
+
+            if (milestoneBlast && isExploding && !isRecombining) {
+                coreScale += 0.4; let sVal = Math.floor(Math.random() * 255);
+                ctx.beginPath(); ctx.arc(corePos.x, corePos.y, 42 * coreScale, 0, Math.PI*2); 
+                ctx.fillStyle = `rgba(${sVal},${sVal},${sVal},${Math.max(0, 1.8 - coreScale/12)})`; ctx.fill();
+            }
+
+            if (!isExploding) {
+                if (!isCollided) rotation += (directionClockwise ? rotationSpeed : -rotationSpeed);
+                ctx.beginPath(); ctx.arc(corePos.x, corePos.y, 42, 0, Math.PI*2); ctx.fillStyle = "white"; ctx.fill();
+                attachedPins.forEach(angle => {
+                    let rad = angle + rotation, innerX = corePos.x + Math.cos(rad) * 42, innerY = corePos.y + Math.sin(rad) * 42, outerX = corePos.x + Math.cos(rad) * 190, outerY = corePos.y + Math.sin(rad) * 190;
+                    ctx.beginPath(); ctx.moveTo(innerX, innerY); ctx.lineTo(outerX, outerY); ctx.strokeStyle = "white"; ctx.lineWidth = 2; ctx.stroke();
+                    ctx.beginPath(); ctx.arc(outerX, outerY, 6, 0, Math.PI*2); ctx.fill();
+                });
+            }
+
+            if (flyingPin && !isExploding) {
+                if (!isCollided) flyingPin.y -= 45; 
+                else ghostAlpha -= 0.035; // Handle Ghost Fade
+                
+                ctx.globalAlpha = Math.max(0, ghostAlpha);
+                ctx.beginPath(); ctx.moveTo(flyingPin.startX, flyingPin.y); ctx.lineTo(flyingPin.startX, flyingPin.y + 178); ctx.strokeStyle = "#FFFFFF"; ctx.lineWidth = 3; ctx.stroke();
+                ctx.beginPath(); ctx.arc(flyingPin.startX, flyingPin.y + 178, 8, 0, Math.PI*2); ctx.fillStyle = "white"; ctx.fill();
+                ctx.globalAlpha = 1.0;
+
+                if (!isCollided && flyingPin.y <= corePos.y + 180) { 
+                    let dx = flyingPin.startX - corePos.x, dy = flyingPin.y - corePos.y, hitAngle = Math.atan2(dy, dx) - rotation; 
+                    handleCollision(hitAngle); 
+                }
+            } else if (!isExploding && !isCollided && pinsToShoot > 0) {
+                let swayOffset = Math.abs(shooterSway) / (canvas.width * 0.35), pendulumLength = 130 - (swayOffset * 25), shootBaseY = canvas.height * 0.62; 
+                ctx.beginPath(); ctx.moveTo(shooterX, shootBaseY); ctx.lineTo(shooterX, shootBaseY + pendulumLength); ctx.strokeStyle = "white"; ctx.lineWidth = 3; ctx.stroke();
+                ctx.beginPath(); ctx.arc(shooterX, shootBaseY + pendulumLength, 8, 0, Math.PI*2); ctx.fillStyle = "#FFFFFF"; ctx.fill();
+            }
+
+            let finishedRec = true;
+            explosionParticles.forEach((p, i) => {
+                if (isRecombining) { 
+                    let dx = corePos.x - p.x, dy = corePos.y - p.y; p.x += dx * 0.12; p.y += dy * 0.12; p.alpha += 0.05; 
+                    if (Math.abs(dx) > 1 || Math.abs(dy) > 1) finishedRec = false; 
+                } 
+                else { p.x += p.vx; p.y += p.vy; p.alpha *= 0.93; }
+                let sVal = Math.floor(Math.random() * 255);
+                ctx.fillStyle = isRecombining ? "white" : `rgba(${sVal},${sVal},${sVal},${p.alpha})`; ctx.fillRect(p.x, p.y, p.size, p.size);
+                if(!isRecombining && p.alpha < 0.1) explosionParticles.splice(i, 1);
+            });
+            if (isRecombining && finishedRec) finalizeLevel();
+            requestAnimationFrame(draw);
+        }
+        function handleInput(e) { if (e.target.closest('#radialMenuContainer') || isPaused || inCountdown || isCollided) return; if (!flyingPin && pinsToShoot > 0 && !isExploding) { flyingPin = { y: canvas.height * 0.62, startX: (canvas.width / 2) + shooterSway }; if (!isZen) { pinsToShoot--; updateUI(); } } }
+        initLevel(); draw();
+    </script>
+</body>
+</html>
